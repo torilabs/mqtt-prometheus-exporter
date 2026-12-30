@@ -1,6 +1,10 @@
 package prometheus
 
 import (
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	gocache "github.com/patrickmn/go-cache"
@@ -47,8 +51,27 @@ func (c *memoryCachedCollector) Observe(metric config.Metric, topic string, v fl
 		log.Logger.With(zap.Error(err)).Warnf("Creation of prometheus metric failed.")
 		return
 	}
-	key := metric.PrometheusName + "|" + topic
-	c.cache.SetDefault(key, &collectorEntry{m: m, ts: time.Now()})
+	c.cache.SetDefault(cacheKey(metric, topic, labelValues), &collectorEntry{m: m, ts: time.Now()})
+}
+
+// cacheKey identifies one series. Name and topic alone are not enough:
+// metrics sharing both can still be distinct series when their constant
+// labels or topic label values differ, and those must not overwrite
+// each other in the cache.
+func cacheKey(metric config.Metric, topic string, labelValues []string) string {
+	var b strings.Builder
+	b.WriteString(strconv.Quote(metric.PrometheusName))
+	b.WriteString(strconv.Quote(topic))
+	b.WriteString("|const|")
+	for _, k := range slices.Sorted(maps.Keys(metric.ConstantLabels)) {
+		b.WriteString(strconv.Quote(k))
+		b.WriteString(strconv.Quote(metric.ConstantLabels[k]))
+	}
+	b.WriteString("|labels|")
+	for _, v := range labelValues {
+		b.WriteString(strconv.Quote(v))
+	}
+	return b.String()
 }
 
 func (c *memoryCachedCollector) Describe(ch chan<- *prometheus.Desc) {
